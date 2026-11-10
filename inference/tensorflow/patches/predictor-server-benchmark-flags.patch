@@ -1,0 +1,110 @@
+diff --git a/predictor_server.cc b/predictor_server.cc
+index ea1933c24..7f3a4af4a 100644
+--- a/predictor_server.cc
++++ b/predictor_server.cc
+@@ -35,6 +35,7 @@ DEFINE_int32(idle_timeout_s, -1, "Connection will be closed if there is no "
+ DEFINE_bool(enable_checksum, false, "Enable checksum or not");
+ DEFINE_string(model_path, "", "tf SavedModel path");
+ DEFINE_int32(batch_size, 1, "Batch size for model inference (used for dynamic dimensions)");
++DEFINE_int32(thread_num, 16, "Number of worker threads for brpc server");
+ DEFINE_bool(debug, false, "Enable debug logs");
+ DEFINE_bool(trace_timing, false, "Log server-side per-request timing breakdown");
+ DEFINE_int32(trace_timing_max_requests, 100, "Maximum server-side timing logs to print");
+@@ -183,6 +184,7 @@ while (0);
+ 
+     // Start the server.
+     brpc::ServerOptions options;
++    options.num_threads = FLAGS_thread_num;
+     options.idle_timeout_sec = FLAGS_idle_timeout_s;
+     if (server.Start(point, &options) != 0) {
+         LOG(ERROR) << "Fail to start EchoServer";
+diff --git a/tensorflow/core/BUILD b/tensorflow/core/BUILD
+index ef98eed5c..4807cbc86 100644
+--- a/tensorflow/core/BUILD
++++ b/tensorflow/core/BUILD
+@@ -1333,6 +1333,7 @@ cc_library(
+     srcs = [
+         ":lib_internal_private_headers",
+         "//tensorflow/core/platform:legacy_lib_internal_srcs",
++        "gflags.cc",
+     ],
+     hdrs = [":lib_internal_public_headers"],
+     copts = tf_copts(),
+@@ -1469,6 +1470,7 @@ cc_library(
+         "@com_google_absl//absl/memory",
+         "@com_google_absl//absl/strings",
+         "@com_google_protobuf//:protobuf",
++        "@com_github_gflags_gflags//:gflags",
+         "@eigen_archive//:eigen3",
+         "@local_xla//xla/tsl/lib/math:math_util",
+         "@ml_dtypes_py//ml_dtypes:float8",
+diff --git a/tensorflow/core/gflags.cc b/tensorflow/core/gflags.cc
+new file mode 100644
+index 000000000..b454a44c1
+--- /dev/null
++++ b/tensorflow/core/gflags.cc
+@@ -0,0 +1,64 @@
++#include "gflags/gflags.h"
++
++#define MIDR_IMPLEMENTOR(midr)    (((midr) >> 24) & 0xFF)
++#define MIDR_PARTNUM(midr)        (((midr) >> 4) & 0xFFF)
++
++#define IMPLEMENTOR_HUAWEI        0x48
++#define PART_NUMBER_920B          0xd02
++#define PART_NUMBER_950           0xd06
++
++#define IS_920B(midr)             (MIDR_PARTNUM(midr) == PART_NUMBER_920B)
++#define IS_950(midr)              (MIDR_PARTNUM(midr) == PART_NUMBER_950)
++
++static inline uint32_t read_midr(void) {
++    uint32_t midr = 0;
++#if defined(ENABLE_KDNN)
++    __asm__("mrs %0, MIDR_EL1" : "=r"(midr));
++#endif
++    return midr;
++}
++
++static bool kdnn_neon_value() {
++    uint32_t midr = read_midr();
++    return IS_920B(midr);
++}
++
++static bool kdnn_sve_value() {
++    uint32_t midr = read_midr();
++    return IS_950(midr);
++}
++
++DEFINE_bool(enable_kdnn, true, "Enable KDNN Operation");
++DEFINE_bool(kdnn_neon, kdnn_neon_value(), "Enable KDNN NEON branch");
++DEFINE_bool(kdnn_sve, kdnn_sve_value(), "Enable KDNN SVE branch");
++DEFINE_int64(kdnn_num_threads, -1, "Set KDNN num threads, default same as intra threadpool");
++
++// Switch Combine Optimization
++DEFINE_bool(enable_switch_opt, true, "Enable switch chains combine optimization");
++
++// ANNC Graph Optimizations
++DEFINE_bool(annc, false, "Enable ANNC optimizations.");
++DEFINE_bool(annc_fusion, false, "Enable graph fusion.");
++DEFINE_bool(annc_fused_dyn_stitch, false, "Enable fused dynamic stitch.");
++DEFINE_bool(annc_fused_seg_reduce, false,
++            "Enable fused sparse segment mean/sum.");
++DEFINE_bool(annc_fused_emd_padding, false, "Enable fused embedding padding.");
++DEFINE_bool(annc_fused_emd_padding_fast, false,
++            "Enable fused embedding padding.");
++DEFINE_bool(annc_fused_sparse_select, false,
++            "Enable fused fast embedding padding.");
++DEFINE_bool(annc_fused_gather, false, "Enable fused gather.");
++DEFINE_bool(annc_fused_sparse_reshape, false, "Enable fused sparse reshape.");
++DEFINE_bool(annc_fused_emd_actionid_gather, false,
++            "Enable fused embedding action_id gather.");
++DEFINE_bool(annc_fused_direct_hash_mod, false, "Enable fused direct hash mod.");
++DEFINE_bool(annc_fused_dynamic_padding, false, "Enable fused dynamic padding.");
++DEFINE_bool(annc_fused_trunc_seq, false, "Enable fused trunc seq.");
++DEFINE_bool(annc_fused_topk_segment_min, false, "Enable fused topk segmentmin.");
++DEFINE_bool(annc_fused_batchmm, false, "Enable fused batch mm.");
++DEFINE_bool(annc_fused_matmul, false, "Enable fused matmul.");
++
++// ANNC Constant Folding
++DEFINE_int32(annc_cf_matmul_batchnorm, 0, "Enable BatchNorm folding.");
++DEFINE_string(annc_cf_dump, "", "Enable dump constant folding result.");
++DEFINE_bool(annc_cf_dump_text, false, "Enable dump constant folding text result.");
