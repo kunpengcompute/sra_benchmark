@@ -498,3 +498,96 @@ def get_arg_parser():
     parser.add_argument("--feature_partitions", type=int, default=12)
     parser.add_argument(
         "--feature_partition_skew",
+        default="9:0.50,8:0.30,other:0.20",
+        help="Residue distribution for synthetic feature ids, e.g. 9:0.50,8:0.30,other:0.20.",
+    )
+    parser.add_argument(
+        "--feature_unique_count",
+        type=int,
+        default=157,
+        help="Distinct feature ids per record before duplicate fill; controls post-Unique gather pressure.",
+    )
+    parser.add_argument(
+        "--feature_lookup_unique",
+        type=boolean_string,
+        default=True,
+        help="Deduplicate feature ids before partitioned gather, then restore dense order.",
+    )
+    parser.add_argument(
+        "--feature_table_trainable",
+        type=boolean_string,
+        default=False,
+        help="Keep false for large benchmark tables to avoid optimizer slots on embedding shards.",
+    )
+    parser.add_argument("--clean_output", type=boolean_string, default=True)
+    return parser
+
+
+def main():
+    args = get_arg_parser().parse_args()
+    random.seed(args.seed)
+    tf.set_random_seed(args.seed)
+    if args.clean_output and os.path.exists(args.output_dir):
+        shutil.rmtree(args.output_dir)
+    if not os.path.exists(args.output_dir):
+        os.makedirs(args.output_dir)
+
+    dataset = tf.data.Dataset.from_generator(
+        lambda: synthetic_records(
+            args.synthetic_records,
+            args.feature_count,
+            args.seq_length,
+            args.scenario_count,
+            args.seed,
+            args.feature_bucket_size,
+            args.feature_partitions,
+            args.feature_partition_skew,
+            args.feature_unique_count,
+        ),
+        output_types=(tf.string, tf.float32),
+        output_shapes=((), (2,)),
+    )
+    dataset = dataset.repeat().batch(args.batch_size)
+    model_input, labels = dataset.make_one_shot_iterator().get_next()
+    logits, _ = build_model(model_input, args, reuse=False)
+    loss = tf.losses.sigmoid_cross_entropy(labels, logits)
+    train_op = tf.train.AdamOptimizer(args.learning_rate).minimize(loss)
+    saver = tf.train.Saver(max_to_keep=1)
+    checkpoint_dir = os.path.join(args.output_dir, "checkpoint")
+    saved_model_dir = os.path.join(args.output_dir, "saved_model", "1")
+
+    with tf.Session() as sess:
+        sess.run(tf.global_variables_initializer())
+        for step in range(args.steps):
+            loss_value, _ = sess.run([loss, train_op])
+            if step % 20 == 0 or step == args.steps - 1:
+                tf.logging.info("step=%d loss=%f", step, loss_value)
+        if not os.path.exists(checkpoint_dir):
+            os.makedirs(checkpoint_dir)
+        saver.save(sess, os.path.join(checkpoint_dir, "model.ckpt"))
+
+    tf.reset_default_graph()
+    export_input = tf.placeholder(tf.string, shape=[None], name="model_input")
+    _, export_output = build_model(export_input, args, reuse=False)
+    saver = tf.train.Saver()
+    with tf.Session() as sess:
+        saver.restore(sess, tf.train.latest_checkpoint(checkpoint_dir))
+        builder = tf.saved_model.builder.SavedModelBuilder(saved_model_dir)
+        signature = tf.saved_model.signature_def_utils.predict_signature_def(
+            inputs={"model_input": export_input},
+            outputs={"model_output": export_output},
+        )
+        builder.add_meta_graph_and_variables(
+            sess,
+            [tf.saved_model.tag_constants.SERVING],
+            signature_def_map={
+                tf.saved_model.signature_constants.DEFAULT_SERVING_SIGNATURE_DEF_KEY: signature
+            },
+            clear_devices=True,
+        )
+        builder.save()
+    tf.logging.info("SavedModel exported to %s", saved_model_dir)
+
+
+if __name__ == "__main__":
+    main()
