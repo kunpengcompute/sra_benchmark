@@ -898,3 +898,305 @@ def main(tf_config=None, server=None):
                  linear_learning_rate=args.linear_learning_rate,
                  deep_learning_rate=args.deep_learning_rate,
                  optimizer_type=args.optimizer,
+                 bf16=args.bf16,
+                 stock_tf=args.tf,
+                 adaptive_emb=args.adaptive_emb,
+                 inputs=next_element,
+                 input_layer_partitioner=input_layer_partitioner,
+                 dense_layer_partitioner=dense_layer_partitioner)
+
+    run_config = tf.estimator.RunConfig(session_config=sess_config)
+    estimator = tf.estimator.Estimator(model_fn=model._call, model_dir=checkpoint_dir, config=run_config)
+
+    args.mode = "train"
+    if args.mode == "evaluate":
+        estimator.evaluate(input_fn=lambda: build_model_input(test_file, batch_size, 1),
+                           steps=test_steps,
+                           hooks=hooks)
+    elif args.mode == "predict":
+        pred_result = estimator.predict(input_fn=lambda: build_model_input(test_file, batch_size, 1),
+                                        predict_keys=['score'],
+                                        hooks=hooks,
+                                        yield_single_examples=False)
+        print(next(pred_result))
+
+    elif args.mode == "train":
+        start = time.time()
+        train(sess_config, hooks, model, train_init_op, train_steps, checkpoint_dir, tf_config, server)
+        throughput = 8000000 / (time.time() - start)
+        print("吞吐量： " + str(throughput))
+        with open(os.path.join(args.output_dir, "dffm_throughput_record.txt"), "a+") as f:
+            f.writelines(f"dffm: {throughput}" + "\n")
+        estimator.export_saved_model(
+            checkpoint_dir,
+            build_receive_fn)
+        saved_model_path = ""
+        for item in os.listdir(checkpoint_dir):
+            item_path = os.path.join(checkpoint_dir, item)
+            if os.path.isdir(item_path):
+                saved_model_path = item_path
+                break
+
+        os.mkdir(os.path.join(saved_model_path, "1"))
+        items = os.listdir(saved_model_path)
+        for item in items:
+            if item != "1":  # 避免移动新创建的子文件夹
+                src_path = os.path.join(saved_model_path, item)
+                dst_path = os.path.join(saved_model_path, "1", item)
+                shutil.move(src_path, dst_path)
+    elif args.mode == "save":
+        estimator.export_saved_model(
+            checkpoint_dir,
+            build_receive_fn)
+    print("done")
+
+    if not (args.no_eval or tf_config):
+        eval(sess_config, hooks, model, test_init_op, test_steps,
+             checkpoint_dir)
+
+
+def boolean_string(string):
+    low_string = string.lower()
+    if low_string not in {'false', 'true'}:
+        raise ValueError('Not a valid boolean string')
+    return low_string == 'true'
+
+
+# Get parse
+def get_arg_parser():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--data_location',
+                        help='Full path of train data',
+                        required=False,
+                        default='./data')
+    parser.add_argument('--steps',
+                        help='set the number of steps on train dataset',
+                        type=int,
+                        default=0)
+    parser.add_argument('--batch_size',
+                        help='Batch size to train. Default is 512',
+                        type=int,
+                        default=2048)
+    parser.add_argument('--output_dir',
+                        help='Full path to model output directory. \
+                            Default to ./result. Covered by --checkpoint. ',
+                        required=False,
+                        default='./result')
+    parser.add_argument('--checkpoint',
+                        help='Full path to checkpoints input/output. \
+                            Default to ./result/$MODEL_TIMESTAMP',
+                        required=False)
+    parser.add_argument('--save_steps',
+                        help='set the number of steps on saving checkpoints',
+                        type=int,
+                        default=0)
+    parser.add_argument('--seed',
+                        help='set the random seed for tensorflow',
+                        type=int,
+                        default=2021)
+    parser.add_argument('--optimizer',
+                        type=str, \
+                        choices=['adam', 'adamasync', 'adagraddecay', 'adagrad'],
+                        default='adamasync')
+    parser.add_argument('--linear_learning_rate',
+                        help='Learning rate for linear model',
+                        type=float,
+                        default=0.2)
+    parser.add_argument('--deep_learning_rate',
+                        help='Learning rate for deep model',
+                        type=float,
+                        default=0.01)
+    parser.add_argument('--keep_checkpoint_max',
+                        help='Maximum number of recent checkpoint to keep',
+                        type=int,
+                        default=1)
+    parser.add_argument('--timeline',
+                        help='number of steps on saving timeline. Default 0',
+                        type=int,
+                        default=0)
+    parser.add_argument('--protocol',
+                        type=str,
+                        choices=['grpc', 'grpc++', 'star_server'],
+                        default='grpc')
+    parser.add_argument('--inter',
+                        help='set inter op parallelism threads.',
+                        type=int,
+                        default=0)
+    parser.add_argument('--intra',
+                        help='set inter op parallelism threads.',
+                        type=int,
+                        default=0)
+    parser.add_argument('--input_layer_partitioner', \
+                        help='slice size of input layer partitioner, units MB. Default 8MB',
+                        type=int,
+                        default=8)
+    parser.add_argument('--dense_layer_partitioner', \
+                        help='slice size of dense layer partitioner, units KB. Default 16KB',
+                        type=int,
+                        default=16)
+    parser.add_argument('--bf16',
+                        help='enable DeepRec BF16 in deep model. Default FP32',
+                        action='store_true')
+    parser.add_argument('--no_eval',
+                        help='not evaluate trained model by eval dataset.',
+                        action='store_true')
+    parser.add_argument('--tf', \
+                        help='Use TF 1.15.5 API and disable DeepRec feature to run a baseline.',
+                        action='store_true')
+    parser.add_argument('--smartstaged', \
+                        help='Whether to enable smart staged feature of DeepRec, Default to True.',
+                        type=boolean_string,
+                        default=True)
+    parser.add_argument('--emb_fusion', \
+                        help='Whether to enable embedding fusion, Default to True.',
+                        type=boolean_string,
+                        default=True)
+    parser.add_argument('--ev', \
+                        help='Whether to enable DeepRec EmbeddingVariable. Default False.',
+                        type=boolean_string,
+                        default=False)
+    parser.add_argument('--ev_elimination', \
+                        help='Feature Elimination of EmbeddingVariable Feature. Default closed.',
+                        type=str,
+                        choices=[None, 'l2', 'gstep'],
+                        default=None)
+    parser.add_argument('--ev_filter', \
+                        help='Feature Filter of EmbeddingVariable Feature. Default closed.',
+                        type=str,
+                        choices=[None, 'counter', 'cbf'],
+                        default=None)
+    parser.add_argument('--op_fusion', \
+                        help='Whether to enable Auto graph fusion feature. Default to True',
+                        type=boolean_string,
+                        default=True)
+    parser.add_argument('--micro_batch',
+                        help='Set num for Auto Mirco Batch. Default close.',
+                        type=int,
+                        default=0)  # TODO: Defautl to True
+    parser.add_argument('--adaptive_emb', \
+                        help='Whether to enable Adaptive Embedding. Default to False.',
+                        type=boolean_string,
+                        default=False)
+    parser.add_argument('--dynamic_ev', \
+                        help='Whether to enable Dynamic-dimension Embedding Variable. Default to False.',
+                        type=boolean_string,
+                        default=False)  # TODO:enable
+    parser.add_argument('--incremental_ckpt', \
+                        help='Set time of save Incremental Checkpoint. Default 0 to close.',
+                        type=int,
+                        default=0)
+    parser.add_argument('--workqueue', \
+                        help='Whether to enable Work Queue. Default to False.',
+                        type=boolean_string,
+                        default=False)
+    parser.add_argument("--parquet_dataset", \
+                        help='Whether to enable Parquet DataSet. Defualt to True.',
+                        type=boolean_string,
+                        default=True)
+    parser.add_argument("--parquet_dataset_shuffle", \
+                        help='Whether to enable shuffle operation for Parquet Dataset. Default to False.',
+                        type=boolean_string,
+                        default=False)
+    parser.add_argument("--group_embedding", \
+                        help='Whether to enable Group Embedding. Defualt to None.',
+                        type=str,
+                        choices=[None, 'localized', 'collective'],
+                        default=None)
+
+    return parser
+
+
+# Parse distributed training configuration and generate cluster information
+def generate_cluster_info(TF_CONFIG):
+    print(TF_CONFIG)
+    tf_config = json.loads(TF_CONFIG)
+    cluster_config = tf_config.get('cluster')
+    ps_hosts = []
+    worker_hosts = []
+    chief_hosts = []
+    for key, value in cluster_config.items():
+        if 'ps' == key:
+            ps_hosts = value
+        elif 'worker' == key:
+            worker_hosts = value
+        elif 'chief' == key:
+            chief_hosts = value
+    if chief_hosts:
+        worker_hosts = chief_hosts + worker_hosts
+
+    if not ps_hosts or not worker_hosts:
+        print('TF_CONFIG ERROR')
+        sys.exit()
+    task_config = tf_config.get('task')
+    task_type = task_config.get('type')
+    task_index = task_config.get('index') + (1 if task_type == 'worker'
+                                                  and chief_hosts else 0)
+
+    if task_type == 'chief':
+        task_type = 'worker'
+
+    is_chief = True if task_index == 0 else False
+    cluster = tf.train.ClusterSpec({'ps': ps_hosts, 'worker': worker_hosts})
+    server = tf.distribute.Server(cluster,
+                                  job_name=task_type,
+                                  task_index=task_index,
+                                  protocol=args.protocol)
+    if task_type == 'ps':
+        server.join()
+    elif task_type == 'worker':
+        tf_config = {
+            'ps_hosts': ps_hosts,
+            'worker_hosts': worker_hosts,
+            'type': task_type,
+            'index': task_index,
+            'is_chief': is_chief
+        }
+        tf_device = tf.device(
+            tf.train.replica_device_setter(
+                worker_device='/job:worker/task:%d' % task_index,
+                cluster=cluster))
+        return tf_config, server, tf_device
+    else:
+        print("Task type or index error.")
+        sys.exit()
+
+
+# Some DeepRec's features are enabled by ENV.
+# This func is used to set ENV and enable these features.
+# A triple quotes comment is used to introduce these features and play an emphasizing role.
+def set_env_for_DeepRec():
+    '''
+    Set some ENV for these DeepRec's features enabled by ENV.
+    More Detail information is shown in https://deeprec.readthedocs.io/zh/latest/index.html.
+    START_STATISTIC_STEP & STOP_STATISTIC_STEP: On CPU platform, DeepRec supports memory optimization
+        in both stand-alone and distributed trainging. It's default to open, and the
+        default start and stop steps of collection is 1000 and 1100. Reduce the initial
+        cold start time by the following settings.
+    MALLOC_CONF: On CPU platform, DeepRec can use memory optimization with the jemalloc library.
+        Please preload libjemalloc.so by `LD_PRELOAD=./libjemalloc.so.2 python ...`
+    '''
+    os.environ['START_STATISTIC_STEP'] = '100'
+    os.environ['STOP_STATISTIC_STEP'] = '110'
+    os.environ['MALLOC_CONF'] = \
+        'background_thread:true,metadata_thp:auto,dirty_decay_ms:20000,muzzy_decay_ms:20000'
+    if args.group_embedding == "collective":
+        tf.config.experimental.enable_distributed_strategy(strategy="collective")
+        if args.smartstaged and not args.tf:
+            os.environ["TF_GPU_THREAD_COUNT"] = "16"
+
+
+if __name__ == '__main__':
+    parser = get_arg_parser()
+    args = parser.parse_args()
+
+    if not args.tf:
+        set_env_for_DeepRec()
+
+    TF_CONFIG = os.getenv('TF_CONFIG')
+    print("TF_CONFIG:", TF_CONFIG)
+    if not TF_CONFIG:
+        main()
+    else:
+        tf_config, server, tf_device = generate_cluster_info(TF_CONFIG)
+        with tf_device:
+            main(tf_config, server)
