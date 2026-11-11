@@ -95,11 +95,7 @@ Deep reshape 为 `[40,1668]`，每条样本 588 个非零值，稀疏度
 稀疏度 `0%`。Wide cross 后仍为每条 492 个非零值。
 - SavedModel 变量文件约 `587.32 MB`。
 
-当前模型路径：
-
-```text
-/workspace/sra_benchmark/modelzoo/wd_dcn/result/version_06151425/saved_model/1
-```
+训练输出目录由 `output_dir` 指定，SavedModel 位于该目录下的 `saved_model/1`。
 
 ## 生成压测数据
 
@@ -117,11 +113,7 @@ python /workspace/repo/inference/modelzoo/wide_and_deep/tools/gen_infer_data.py 
 ```
 
 当前测试数据在模型固定的 139/41 槽位布局中激活 49 个 deep 槽位和全部  
-41 个 wide 槽位。运行时文件为：
-
-```text
-/home/c00913906/benchmark_dataset/wd_dcn.tsv
-```
+41 个 wide 槽位。运行时使用生成命令中 `--output` 指定的 TSV 文件。
 
 进入 cross 网络前，deep 最多有 `49 x 12 = 588` 个非零值（总维度  
 1668），对应约 `64.7%` 稀疏度；wide 有 `41 x 12 = 492` 个非零值  
@@ -137,41 +129,6 @@ id<TAB>model_input
 
 ```text
 g=<float>;t=<deep ids>;w=<wide ids>;p=<plain ids>
-```
-
-## 使用归档模型和数据
-
-训练好的 SavedModel 存在 AtomGit。模型较大，无法通过单次 AtomGit Hub commit API 上传，因此模型仓库使用分卷压缩包。可以在仓库根目录用通用同步脚本恢复。
-
-在 `benchmark_infer_workspace` 中执行下面命令，该容器已安装 `atomgit_hub`，并且 `/home/c00913906` 挂载为 `/workspace`：
-
-```bash
-cd /workspace/sra_benchmark
-export ATOMGIT_TOKEN="your_token"
-
-python3 tools/atomgit_model_sync.py download \
-  --repo-id codesheepchen/wd_dcn \
-  --local-dir /workspace/tmp/wd_dcn_atomgit_snapshot \
-  --extract-dir /workspace/sra_benchmark/modelzoo/wd_dcn/result
-```
-
-脚本会使用 `snapshot_download` 下载分卷，根据 manifest 校验每个 part 的大小和 SHA256，然后恢复：
-
-```text
-/workspace/sra_benchmark/modelzoo/wd_dcn/result/wd_dcn/1
-```
-
-压测 TSV 数据直接从数据集仓库获取，不需要压缩或分卷：
-
-```bash
-cd /workspace
-git clone --depth 1 https://atomgit.com/codesheepchen/benchmark_dataset.git
-```
-
-容器启动以及 `predictor_server`/`brpc_client` 构建步骤维护在 TensorFlow 仓库构建指南中：
-
-```text
-https://gitcode.com/codesheepchen/tensorflow/blob/a973905a3/BUILD_GUIDE.md
 ```
 
 ## 压测
