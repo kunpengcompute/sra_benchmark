@@ -9,18 +9,19 @@ Benchmark 测试是一种用于确定和衡量性能的方法。它涉及设计�
 ```text
 sra_benchmark/
 ├── README.md                 # 项目介绍
+├── docs/                     # 项目文档
+│   └── zh/                   # 中文文档和图片
+│       ├── menu_sra_benchmark.md
+│       ├── 推理模型性能评估指导.md
+│       └── figures/
 ├── inference/                # 模型推理压测
-│   ├── README.md             # 推理压测总览：模型介绍、压测口径
-│   ├── images/               # 图片资源目录
-│   ├── modelzoo/             # 鲲鹏ModelZoo，模型构建
+│   ├── modelzoo/             # 鲲鹏ModelZoo，模型代码和训练脚本
 │   │   ├── bst_mmoe/         # BST_MMOE模型
 │   │   ├── din_mmoe/         # DIN_MMOE模型
 │   │   ├── dffm/             # DFFM模型
 │   │   ├── dlrm/             # DLRM模型
 │   │   └── wide_and_deep/    # Wide_and_Deep模型
-│   ├── tensorflow/           # 鲲鹏TensorFlow推理框架
-│   │   ├── README.md         # TensorFlow测试指导
-│   │   └── tools/            # 压测脚本目录
+│   └── tensorflow/           # TensorFlow 源码补丁和验证脚本
 └── recall/                   # 召回算法压测（待补充）
 ```
 
@@ -28,8 +29,8 @@ sra_benchmark/
 
 | 文档 | 说明 |
 |---|---|
-| [inference/README.md](inference/README.md) | 推理压测总览、模型介绍与论文出处 |
-| [inference/tensorflow/README.md](inference/tensorflow/README.md) | 鲲鹏 TensorFlow 测试指导 |
+| [docs/zh/menu_sra_benchmark.md](docs/zh/menu_sra_benchmark.md) | 中文文档菜单 |
+| [docs/zh/推理模型性能评估指导.md](docs/zh/推理模型性能评估指导.md) | 推理模型性能评估指导：ModelZoo、五个模型和 TensorFlow 测试流程 |
 
 ## 免责声明
 
