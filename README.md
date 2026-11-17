@@ -21,7 +21,7 @@ sra_benchmark/
 │   │   ├── dffm/             # DFFM模型
 │   │   ├── dlrm/             # DLRM模型
 │   │   └── wide_and_deep/    # Wide_and_Deep模型
-│   └── tensorflow/           # TensorFlow 源码补丁和验证脚本
+│   └── tensorflow/           # TensorFlow源码和验证脚本
 └── recall/                   # 召回算法压测（待补充）
 ```
 
